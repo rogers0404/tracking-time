@@ -67,6 +67,19 @@ test("a delayed event cannot create an invalid sequence around later events", as
   await assert.rejects(() => submitEvent(event("event-out-delayed", "CHECK_OUT", "2026-08-10T16:00:00.000Z"), user, services), /Already checked out/);
 });
 
+test("only one check-in and one check-out are accepted per local day", async () => {
+  const services = memoryServices();
+  await submitEvent(event("event-in-1", "CHECK_IN", "2026-08-10T12:00:00.000Z"), user, services);
+  await submitEvent(event("event-out-1", "CHECK_OUT", "2026-08-10T20:00:00.000Z"), user, services);
+  await assert.rejects(() => submitEvent(event("event-in-2", "CHECK_IN", "2026-08-10T21:00:00.000Z"), user, services), /Already checked in today/);
+
+  const overnight = memoryServices();
+  await submitEvent(event("event-in-prev", "CHECK_IN", "2026-08-10T02:00:00.000Z"), user, overnight);
+  await submitEvent(event("event-out-today", "CHECK_OUT", "2026-08-10T12:00:00.000Z"), user, overnight);
+  await submitEvent(event("event-in-today", "CHECK_IN", "2026-08-10T16:00:00.000Z"), user, overnight);
+  await assert.rejects(() => submitEvent(event("event-out-2", "CHECK_OUT", "2026-08-10T22:00:00.000Z"), user, overnight), /Already checked out today/);
+});
+
 test("weekly totals use the requested timezone for week and day boundaries", async () => {
   const services = memoryServices();
   await submitEvent(event("event-in-1", "CHECK_IN", "2026-08-11T03:00:00.000Z"), user, services);

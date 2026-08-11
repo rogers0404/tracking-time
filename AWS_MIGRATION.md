@@ -6,7 +6,7 @@ The local MVP is designed so AWS replaces adapters, not business rules.
 
 - `packages/contracts`: API DTOs, enums, sync request/response protocol.
 - `packages/domain`: repository ports, validation, authorization rules, sync idempotency, weekly time calculation, app-status enforcement.
-- `apps/mobile`: unchanged except `EXPO_PUBLIC_API_BASE_URL` and production authentication token handling.
+- `apps/frontends/mobile`: unchanged except `EXPO_PUBLIC_API_BASE_URL` and production authentication token handling.
 
 ## Replace
 

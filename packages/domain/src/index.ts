@@ -74,6 +74,7 @@ export async function submitEvent(input: EventSubmission, user: AuthenticatedUse
   }
 
   await assertValidSequence(input, services.events);
+  await assertOncePerLocalDay(input, services.events);
   const event = { ...input, serverReceivedAt: services.clock.now().toISOString() };
   await services.events.insert(event);
   return event;
@@ -194,6 +195,15 @@ async function assertValidSequence(next: EventSubmission, repository: EventRepos
   if (!previous && next.eventType === "CHECK_OUT") throw new DomainError("Cannot check out before checking in.", "CONFLICT");
   if (previous?.eventType === next.eventType) throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in." : "Already checked out.", "CONFLICT");
   if (following?.eventType === next.eventType) throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in." : "Already checked out.", "CONFLICT");
+}
+
+async function assertOncePerLocalDay(next: EventSubmission, repository: EventRepository): Promise<void> {
+  const dateKey = dateKeyInTimeZone(new Date(next.offlineCreatedAt), next.localTimezone);
+  const existing = await repository.listByEmployee(next.employeeId);
+  const duplicate = existing.find((event) => event.eventType === next.eventType && dateKeyInTimeZone(new Date(event.offlineCreatedAt), next.localTimezone) === dateKey);
+  if (duplicate) {
+    throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in today." : "Already checked out today.", "CONFLICT");
+  }
 }
 
 function parseDateKey(value: string): string {

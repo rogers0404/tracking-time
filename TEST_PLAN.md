@@ -14,7 +14,7 @@ Automated domain tests cover:
 - stale/malformed request validation cases
 - employee attempting to submit another employee's event
 
-Manual MVP checks:
+Manual mobile MVP checks:
 
 1. `npm run db:migrate`
 2. `npm run db:seed`
@@ -28,6 +28,23 @@ Manual MVP checks:
 10. Open My Week and confirm server-confirmed totals update.
 11. Set app status to `READ_ONLY`, then confirm new writes are blocked.
 12. Set app status to `DISABLED`, then confirm sync and writes are blocked.
+
+Manual web MVP checks:
+
+1. `LOCAL_AUTH_ENABLED=true npm run dev:server`
+2. `npm run dev:web`
+3. Open the Vite URL, usually `http://127.0.0.1:5173`.
+4. Confirm projects, locations, app status, and weekly totals load.
+5. Check in and grant browser location permission.
+6. Confirm Check In becomes disabled and Check Out becomes enabled for the current day.
+7. Disable connectivity in dev tools, check out, and confirm the event remains queued in IndexedDB.
+8. Confirm Check Out becomes disabled for the current day after the local event is saved.
+9. Restore connectivity and click Sync Now.
+10. Confirm the weekly totals and recent events update from the server.
+11. Build the web app with `npm run build -w @tracking/web` and confirm `manifest.webmanifest` and `sw.js` are present in `apps/frontends/web/dist`.
+12. In a production-like HTTPS environment, confirm Android shows an install prompt and iOS Safari can add the app to the home screen.
+13. Change status to `READ_ONLY` in the Admin tab and confirm Check In / Check Out are disabled.
+14. Change status to `DISABLED` and confirm sync/write attempts are blocked.
 
 Security review command:
 
