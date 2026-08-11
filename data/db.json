@@ -1,0 +1,23 @@
+{
+  "appStatus": {
+    "status": "ACTIVE",
+    "message": "Service is available.",
+    "updatedAt": "2026-08-07T00:00:00.000Z",
+    "updatedBy": "seed"
+  },
+  "projects": [
+    {
+      "projectId": "general",
+      "name": "General Work",
+      "active": true
+    }
+  ],
+  "locations": [
+    {
+      "locationId": "office",
+      "name": "Main Office",
+      "active": true
+    }
+  ],
+  "events": []
+}

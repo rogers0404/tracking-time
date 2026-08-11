@@ -1,0 +1,11 @@
+node_modules/
+dist/
+packages/shared/src/*.js
+.expo/
+.env
+.env.*
+cdk.out/
+coverage/
+npm-debug.log*
+apps/server/data/
+*.zip

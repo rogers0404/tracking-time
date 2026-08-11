@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "Tracking Time",
+    "slug": "tracking-time",
+    "scheme": "tracking-time",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "jsEngine": "jsc",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Location is captured only when you check in or check out so your time event includes job-site evidence."
+      }
+    },
+    "android": {
+      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
+    },
+    "plugins": ["expo-router", "expo-sqlite"]
+  }
+}
