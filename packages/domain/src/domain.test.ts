@@ -52,6 +52,31 @@ test("authorization rejects another employee and malformed weekStart", async () 
   await assert.rejects(() => buildWeeklyTimesheet(user, "08/10/2026", "America/New_York", services), /YYYY-MM-DD/);
 });
 
+test("a location must belong to the selected project", async () => {
+  const services = memoryServices();
+  await assert.rejects(
+    () => submitEvent({ ...event("event-in-1", "CHECK_IN", "2026-08-10T12:00:00.000Z"), projectId: "project-2" }, user, services),
+    /Location does not belong/
+  );
+});
+
+test("a delayed event cannot create an invalid sequence around later events", async () => {
+  const services = memoryServices();
+  await submitEvent(event("event-in-1", "CHECK_IN", "2026-08-10T12:00:00.000Z"), user, services);
+  await submitEvent(event("event-out-1", "CHECK_OUT", "2026-08-10T20:00:00.000Z"), user, services);
+  await assert.rejects(() => submitEvent(event("event-out-delayed", "CHECK_OUT", "2026-08-10T16:00:00.000Z"), user, services), /Already checked out/);
+});
+
+test("weekly totals use the requested timezone for week and day boundaries", async () => {
+  const services = memoryServices();
+  await submitEvent(event("event-in-1", "CHECK_IN", "2026-08-11T03:00:00.000Z"), user, services);
+  await submitEvent(event("event-out-1", "CHECK_OUT", "2026-08-11T05:00:00.000Z"), user, services);
+  const week = await buildWeeklyTimesheet(user, "2026-08-10", "America/New_York", services);
+  assert.equal(week.totalHours, 2);
+  assert.equal(week.days[0]?.hours, 1);
+  assert.equal(week.days[1]?.hours, 1);
+});
+
 function event(eventId: string, eventType: EventSubmission["eventType"], offlineCreatedAt: string): EventSubmission {
   return {
     eventId,
@@ -71,7 +96,7 @@ function event(eventId: string, eventType: EventSubmission["eventType"], offline
 
 function memoryServices(appStatus?: AppStatusRecord): DomainServices {
   const events: TrackingEventDto[] = [];
-  const projects: ProjectDto[] = [{ projectId: "project-1", name: "Build Site", active: true }];
+  const projects: ProjectDto[] = [{ projectId: "project-1", name: "Build Site", active: true }, { projectId: "project-2", name: "Other Site", active: true }];
   const locations = [{ locationId: "loc-1", projectId: "project-1", name: "Main Office", latitude: 40.75, longitude: -73.99, active: true }];
   const status = appStatus ?? { status: "ACTIVE", message: "Active", updatedAt: "2026-08-10T00:00:00.000Z", updatedBy: "test" };
   return {

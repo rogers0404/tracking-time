@@ -1,11 +1,12 @@
 import { StyleSheet } from "react-native";
 
 export const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: "#f4f7fb" },
+  scrollContent: { flexGrow: 1 },
   screen: {
-    flexGrow: 1,
-    padding: 24,
-    gap: 14,
-    backgroundColor: "#f7f7f4"
+    flex: 1,
+    padding: 20,
+    gap: 16
   },
   row: {
     flexDirection: "row",
@@ -13,12 +14,12 @@ export const styles = StyleSheet.create({
     flexWrap: "wrap"
   },
   title: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "700",
     color: "#1f2933"
   },
   hero: {
-    fontSize: 34,
+    fontSize: 36,
     fontWeight: "800",
     color: "#183b56"
   },
@@ -39,26 +40,28 @@ export const styles = StyleSheet.create({
     color: "#594214",
     borderRadius: 8
   },
+  card: { padding: 16, gap: 8, borderRadius: 14, backgroundColor: "#ffffff", borderWidth: 1, borderColor: "#d9e2ec" },
+  notice: { padding: 13, borderRadius: 10 },
+  warningNotice: { backgroundColor: "#fff3cd" },
+  errorNotice: { backgroundColor: "#ffe3e3" },
+  infoNotice: { backgroundColor: "#dbeafe" },
+  noticeText: { color: "#243b53", lineHeight: 20 },
+  muted: { color: "#627d98", lineHeight: 20 },
+  loading: { minHeight: 100, alignItems: "center", justifyContent: "center", gap: 10 },
+  button: { minHeight: 50, justifyContent: "center", alignItems: "center", paddingHorizontal: 18, borderRadius: 10 },
   primaryButton: {
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 8,
     backgroundColor: "#0b6bcb",
-    color: "#ffffff",
-    overflow: "hidden"
   },
   secondaryButton: {
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 8,
     backgroundColor: "#d9e2ec",
-    color: "#102a43",
-    overflow: "hidden"
   },
+  dangerButton: { backgroundColor: "#b42318" },
+  buttonMuted: { opacity: 0.55 },
   buttonText: {
     color: "#ffffff",
     fontWeight: "700"
   },
+  secondaryButtonText: { color: "#102a43", fontWeight: "700" },
   link: {
     fontSize: 17,
     color: "#0b6bcb",
@@ -69,5 +72,10 @@ export const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#d9e2ec",
     color: "#243b53"
-  }
+  },
+  choiceList: { gap: 8 },
+  choice: { minHeight: 48, paddingHorizontal: 14, justifyContent: "center", borderWidth: 1, borderColor: "#bcccdc", borderRadius: 10, backgroundColor: "#ffffff" },
+  choiceSelected: { borderColor: "#0b6bcb", backgroundColor: "#e6f0ff" },
+  choiceText: { color: "#334e68", fontWeight: "600" },
+  choiceTextSelected: { color: "#084a91" }
 });

@@ -13,6 +13,12 @@ export function createApp(config: ServerConfig, services: DomainServices, users:
   app.get("/health", (_request, response) => response.json({ ok: true }));
 
   const router = express.Router();
+  // Every product endpoint requires an authenticated identity. Health remains
+  // unauthenticated so load balancers can probe the service.
+  router.use(asyncHandler(async (request, _response, next) => {
+    await authenticate(request, users, config.localAuthEnabled);
+    next();
+  }));
   router.get("/app-status", asyncHandler(async (_request, response) => response.json(await services.appStatus.get())));
   router.get("/projects", asyncHandler(async (_request, response) => response.json({ projects: await services.projects.listActive() })));
   router.get("/locations", asyncHandler(async (_request, response) => response.json({ locations: await services.locations.listActive() })));
@@ -31,15 +37,15 @@ export function createApp(config: ServerConfig, services: DomainServices, users:
     );
   }));
 
-  router.post("/events/check-in", eventHandler("CHECK_IN", services, users));
-  router.post("/events/check-out", eventHandler("CHECK_OUT", services, users));
+  router.post("/events/check-in", eventHandler("CHECK_IN", services, users, config.localAuthEnabled));
+  router.post("/events/check-out", eventHandler("CHECK_OUT", services, users, config.localAuthEnabled));
   router.post("/sync/batch", asyncHandler(async (request, response) => {
-    const user = await authenticate(request, users);
+    const user = await authenticate(request, users, config.localAuthEnabled);
     if (!Array.isArray(request.body?.events)) throw new DomainError("events must be an array.", "BAD_REQUEST");
     response.json(await syncBatch(request.body.events as EventSubmission[], user, services));
   }));
   router.get("/timesheets/me/weekly", asyncHandler(async (request, response) => {
-    const user = await authenticate(request, users);
+    const user = await authenticate(request, users, config.localAuthEnabled);
     const weekStart = String(request.query.weekStart ?? currentMonday());
     const timezone = String(request.query.timezone ?? "UTC");
     response.json(await buildWeeklyTimesheet(user, weekStart, timezone, services));
@@ -50,9 +56,9 @@ export function createApp(config: ServerConfig, services: DomainServices, users:
   return app;
 }
 
-function eventHandler(eventType: EventSubmission["eventType"], services: DomainServices, users: SqliteUserRepository) {
+function eventHandler(eventType: EventSubmission["eventType"], services: DomainServices, users: SqliteUserRepository, localAuthEnabled: boolean) {
   return asyncHandler(async (request, response) => {
-    const user = await authenticate(request, users);
+    const user = await authenticate(request, users, localAuthEnabled);
     const input = request.body as EventSubmission;
     if (input.eventType !== eventType) throw new DomainError(`eventType must be ${eventType}.`, "BAD_REQUEST");
     response.status(201).json(await submitEvent(input, user, services));

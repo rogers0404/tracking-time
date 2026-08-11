@@ -18,7 +18,7 @@
     "db:seed": "npm run db:seed -w @tracking/server",
     "audit": "npm audit --omit=dev --workspaces --audit-level=high",
     "audit:all": "npm audit --workspaces",
-    "dev": "npm run build --workspaces --if-present && npm run db:migrate && npm run db:seed && npm run dev:server",
+    "dev": "LOCAL_AUTH_ENABLED=true npm run build --workspaces --if-present && LOCAL_AUTH_ENABLED=true npm run db:migrate && LOCAL_AUTH_ENABLED=true npm run db:seed && LOCAL_AUTH_ENABLED=true npm run dev:server",
     "dev:server": "npm run dev -w @tracking/server",
     "dev:mobile": "npm run dev -w @tracking/mobile",
     "start": "npm run start -w @tracking/server"

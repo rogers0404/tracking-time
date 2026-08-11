@@ -38,7 +38,7 @@ npm run db:seed
 Run the API:
 
 ```bash
-npm run dev:server
+LOCAL_AUTH_ENABLED=true npm run dev:server
 ```
 
 Run the mobile app in another terminal:
@@ -47,7 +47,7 @@ Run the mobile app in another terminal:
 EXPO_PUBLIC_API_BASE_URL=http://localhost:3000/api/v1 npm run dev:mobile
 ```
 
-For a physical phone, use your computer's LAN IP instead of `localhost`.
+The local server binds only to loopback. Do not expose the MVP's header-based local authentication over a LAN. Test on a physical device only after adding a real identity provider (for example Cognito JWT verification).
 
 ## API
 
@@ -63,13 +63,13 @@ All product routes are versioned under `/api/v1`.
 - `POST /api/v1/sync/batch`
 - `GET /api/v1/timesheets/me/weekly?weekStart=YYYY-MM-DD&timezone=America/New_York`
 
-Local authentication uses `x-user-id: local-user`. The server resolves that to `AuthenticatedUser` and derives `employeeId`; the weekly endpoint never accepts `employeeId` from the mobile client.
+Local authentication is disabled by default. `LOCAL_AUTH_ENABLED=true` enables the `x-user-id: local-user` development identity only while the server is bound to `127.0.0.1`, `::1`, or `localhost`. The server refuses to start with this mode on a non-loopback host. Production deployment requires a verified identity provider; the weekly endpoint never accepts `employeeId` from the mobile client.
 
 Admin status changes require:
 
 ```bash
 curl -X POST http://localhost:3000/api/v1/admin/app-status \
-  -H "authorization: Bearer local-admin-token" \
+  -H "authorization: Bearer local-development-admin-token-change-me" \
   -H "content-type: application/json" \
   -d '{"status":"READ_ONLY","message":"Timesheets are visible, writes are paused."}'
 ```

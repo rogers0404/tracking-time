@@ -1,13 +1,14 @@
-import { Link } from "expo-router";
-import { Text, View } from "react-native";
+import { router } from "expo-router";
+import { Text } from "react-native";
 import { styles } from "../src/styles";
+import { AppButton, Card, Screen } from "../src/components/ui";
 
 export default function LoginScreen() {
   return (
-    <View style={styles.screen}>
+    <Screen>
       <Text style={styles.title}>Tracking Time</Text>
-      <Text style={styles.body}>Local MVP signs in as emp-1. Production identity will come from Cognito through the same authenticated-user contract.</Text>
-      <Link href="/" style={styles.primaryButton}>Continue</Link>
-    </View>
+      <Card><Text style={styles.body}>Local MVP signs in as emp-1. Production identity will come from Cognito through the same authenticated-user contract.</Text></Card>
+      <AppButton label="Continue" onPress={() => router.replace("/")} />
+    </Screen>
   );
 }

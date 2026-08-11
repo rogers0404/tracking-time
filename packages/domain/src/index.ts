@@ -68,6 +68,9 @@ export async function submitEvent(input: EventSubmission, user: AuthenticatedUse
   if (input.locationId) {
     const location = await services.locations.findById(input.locationId);
     if (!location?.active) throw new DomainError("Location is not active.", "BAD_REQUEST");
+    if (location.projectId !== null && location.projectId !== input.projectId) {
+      throw new DomainError("Location does not belong to the selected project.", "BAD_REQUEST");
+    }
   }
 
   await assertValidSequence(input, services.events);
@@ -109,15 +112,17 @@ export async function buildWeeklyTimesheet(
   timezone: string,
   services: DomainServices
 ): Promise<WeeklyTimesheetResponse> {
-  const start = parseDateKey(weekStart);
-  const end = addDays(start, 7);
+  assertTimeZone(timezone);
+  const startKey = parseDateKey(weekStart);
+  const start = startOfDayInTimeZone(startKey, timezone);
+  const end = startOfDayInTimeZone(addDateKeys(startKey, 7), timezone);
   const allEvents = await services.events.listByEmployee(user.employeeId);
   const sorted = allEvents.sort((a, b) => a.offlineCreatedAt.localeCompare(b.offlineCreatedAt));
   const projectNames = new Map((await services.projects.listActive()).map((project) => [project.projectId, project.name]));
   const days = new Map<string, number>();
   const projects = new Map<string, number>();
   const sessions: WeeklyTimesheetResponse["sessions"] = [];
-  for (let index = 0; index < 7; index += 1) days.set(formatDateKey(addDays(start, index)), 0);
+  for (let index = 0; index < 7; index += 1) days.set(addDateKeys(startKey, index), 0);
 
   let open: TrackingEventDto | null = null;
   for (const event of sorted) {
@@ -140,7 +145,7 @@ export async function buildWeeklyTimesheet(
         end: sessionEnd.toISOString(),
         hours
       });
-      addHoursByDay(days, boundedStart, boundedEnd);
+      addHoursByDay(days, boundedStart, boundedEnd, timezone);
       projects.set(open.projectId, roundHours((projects.get(open.projectId) ?? 0) + hours));
     }
     open = null;
@@ -148,8 +153,8 @@ export async function buildWeeklyTimesheet(
 
   return {
     employeeId: user.employeeId,
-    weekStart: formatDateKey(start),
-    weekEnd: formatDateKey(addDays(start, 6)),
+    weekStart: startKey,
+    weekEnd: addDateKeys(startKey, 6),
     timezone,
     totalHours: roundHours([...days.values()].reduce((sum, hours) => sum + hours, 0)),
     days: [...days.entries()].map(([date, hours]) => ({ date, hours: roundHours(hours) })),
@@ -182,36 +187,69 @@ function validateEvent(event: EventSubmission): void {
 
 async function assertValidSequence(next: EventSubmission, repository: EventRepository): Promise<void> {
   const existing = await repository.listByEmployee(next.employeeId);
-  const beforeOrAt = existing.filter((event) => event.offlineCreatedAt <= next.offlineCreatedAt).sort((a, b) => a.offlineCreatedAt.localeCompare(b.offlineCreatedAt));
-  const latest = beforeOrAt.at(-1);
-  if (!latest && next.eventType === "CHECK_OUT") throw new DomainError("Cannot check out before checking in.", "CONFLICT");
-  if (latest?.eventType === next.eventType) throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in." : "Already checked out.", "CONFLICT");
+  const ordered = [...existing, next].sort((a, b) => a.offlineCreatedAt.localeCompare(b.offlineCreatedAt) || a.eventId.localeCompare(b.eventId));
+  const index = ordered.findIndex((event) => event.eventId === next.eventId);
+  const previous = ordered[index - 1];
+  const following = ordered[index + 1];
+  if (!previous && next.eventType === "CHECK_OUT") throw new DomainError("Cannot check out before checking in.", "CONFLICT");
+  if (previous?.eventType === next.eventType) throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in." : "Already checked out.", "CONFLICT");
+  if (following?.eventType === next.eventType) throw new DomainError(next.eventType === "CHECK_IN" ? "Already checked in." : "Already checked out.", "CONFLICT");
 }
 
-function parseDateKey(value: string): Date {
+function parseDateKey(value: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new DomainError("weekStart must be YYYY-MM-DD.", "BAD_REQUEST");
-  return new Date(`${value}T00:00:00.000Z`);
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || formatDateKey(date) !== value) throw new DomainError("weekStart must be a valid calendar date.", "BAD_REQUEST");
+  return value;
 }
 
 function formatDateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function addDays(date: Date, days: number): Date {
-  const next = new Date(date);
+function addDateKeys(dateKey: string, days: number): string {
+  const next = new Date(`${dateKey}T00:00:00.000Z`);
   next.setUTCDate(next.getUTCDate() + days);
-  return next;
+  return formatDateKey(next);
 }
 
-function addHoursByDay(days: Map<string, number>, start: Date, end: Date): void {
+function addHoursByDay(days: Map<string, number>, start: Date, end: Date, timezone: string): void {
   let cursor = new Date(start);
   while (cursor < end) {
-    const nextDay = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), cursor.getUTCDate() + 1));
+    const nextDay = startOfDayInTimeZone(addDateKeys(dateKeyInTimeZone(cursor, timezone), 1), timezone);
     const segmentEnd = nextDay < end ? nextDay : end;
-    const key = formatDateKey(cursor);
+    const key = dateKeyInTimeZone(cursor, timezone);
     if (days.has(key)) days.set(key, (days.get(key) ?? 0) + (segmentEnd.getTime() - cursor.getTime()) / 36e5);
     cursor = segmentEnd;
   }
+}
+
+function assertTimeZone(timezone: string): void {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+  } catch {
+    throw new DomainError("Invalid timezone.", "BAD_REQUEST");
+  }
+}
+
+function dateKeyInTimeZone(date: Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function startOfDayInTimeZone(dateKey: string, timezone: string): Date {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const utcMidnight = Date.UTC(year!, month! - 1, day!);
+  let result = utcMidnight;
+  // Repeat once so the offset is evaluated at the resolved instant (DST-safe).
+  for (let index = 0; index < 2; index += 1) {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(result));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const localAsUtc = Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day), Number(values.hour), Number(values.minute), Number(values.second));
+    result = utcMidnight - (localAsUtc - result);
+  }
+  return new Date(result);
 }
 
 function roundHours(value: number): number {

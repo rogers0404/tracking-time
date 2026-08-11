@@ -1,4 +1,4 @@
-import { Link, useFocusEffect } from "expo-router";
+import { Link, router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import type { AppStatusRecord } from "@tracking/contracts";
@@ -6,10 +6,13 @@ import { listRecentEvents, type LocalEvent } from "../src/db";
 import { installSyncTriggers, syncPendingEvents } from "../src/sync";
 import { refreshAppStatus } from "../src/status";
 import { styles } from "../src/styles";
+import { AppButton, Card, Loading, Notice, Screen, SectionTitle } from "../src/components/ui";
 
 export default function HomeScreen() {
   const [events, setEvents] = useState<LocalEvent[]>([]);
   const [status, setStatus] = useState<AppStatusRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
 
   const latest = events[0];
   const checkedIn = latest?.eventType === "CHECK_IN";
@@ -29,26 +32,39 @@ export default function HomeScreen() {
   }, [checkedIn, latest]);
 
   async function refresh() {
-    setEvents(await listRecentEvents());
-    setStatus(await refreshAppStatus());
-    await syncPendingEvents();
-    setEvents(await listRecentEvents());
+    setLoading(true);
+    try {
+      setEvents(await listRecentEvents());
+      setStatus(await refreshAppStatus());
+      await syncPendingEvents();
+      setEvents(await listRecentEvents());
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to refresh the dashboard.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
-    <View style={styles.screen}>
-      <Text style={styles.kicker}>Current Status</Text>
-      <Text style={styles.hero}>{checkedIn ? "CHECKED IN" : "NOT CHECKED IN"}</Text>
-      {checkedIn ? <Text style={styles.body}>Project: {latest.projectId}{"\n"}Started: {new Date(latest.offlineCreatedAt).toLocaleString()}{"\n"}{elapsed}</Text> : null}
-      {status?.status !== "ACTIVE" ? <Text style={styles.warning}>{status?.status}: {status?.message}</Text> : null}
-      <Text style={styles.body}>Sync: {syncLabel}</Text>
-      <View style={styles.row}>
-        <Link href="/check-in" style={styles.primaryButton}>Check In</Link>
-        <Link href="/check-out" style={styles.secondaryButton}>Check Out</Link>
-      </View>
-      <Link href="/week" style={styles.link}>My Week</Link>
-      <Link href="/activity" style={styles.link}>Recent Activity</Link>
-      <Link href="/settings" style={styles.link}>Settings / Sync</Link>
-    </View>
+    <Screen scroll>
+      <Text style={styles.kicker}>Today</Text>
+      <Text style={styles.hero}>{checkedIn ? "Checked in" : "Ready to work"}</Text>
+      {message ? <Notice tone="error">{message}</Notice> : null}
+      {loading ? <Loading label="Refreshing your time status…" /> : <>
+        <Card>
+          <SectionTitle>Current session</SectionTitle>
+          {checkedIn ? <Text style={styles.body}>Project: {latest.projectId}{"\n"}Started: {new Date(latest.offlineCreatedAt).toLocaleString()}{"\n"}{elapsed}</Text> : <Text style={styles.muted}>No open session. Check in when you begin work.</Text>}
+          <Text style={styles.muted}>Sync: {syncLabel}</Text>
+        </Card>
+        {status && status.status !== "ACTIVE" ? <Notice>{status.status}: {status.message}</Notice> : null}
+        <AppButton label="Check in" disabled={checkedIn} onPress={() => router.push("/check-in")} />
+        <AppButton label="Check out" disabled={!checkedIn} variant="secondary" onPress={() => router.push("/check-out")} />
+        <View style={styles.row}>
+          <Link href="/week" style={styles.link}>My week</Link>
+          <Link href="/activity" style={styles.link}>Activity</Link>
+          <Link href="/settings" style={styles.link}>Sync settings</Link>
+        </View>
+      </>}
+    </Screen>
   );
 }
