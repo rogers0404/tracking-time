@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { AppStatus, AppStatusRecord, EventSubmission, LocationDto, ProjectDto, TrackingEventDto, WeeklyTimesheetResponse } from "@tracking/contracts";
+import type { AppStatus, AppStatusRecord, EmployeeDto, EventSubmission, LocationDto, ProjectDto, TrackingEventDto, WeeklyTimesheetResponse } from "@tracking/contracts";
 import { api } from "./api";
 import { ADMIN_TOKEN, LOCAL_EMPLOYEE_ID } from "./config";
 import { currentMonday, dateKeyInTimeZone, formatDateTime, localTimezone } from "./dates";
@@ -24,6 +24,7 @@ export default function App() {
   const [status, setStatus] = useState<AppStatusRecord>(defaultStatus);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [locations, setLocations] = useState<LocationDto[]>([]);
+  const [employees, setEmployees] = useState<EmployeeDto[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [selectedLocationId, setSelectedLocationId] = useState("");
   const [weekStart, setWeekStart] = useState(currentMonday());
@@ -32,6 +33,11 @@ export default function App() {
   const [adminToken, setAdminToken] = useState(ADMIN_TOKEN);
   const [adminStatus, setAdminStatus] = useState<AppStatus>("ACTIVE");
   const [adminMessage, setAdminMessage] = useState("Service is available.");
+  const [newEmployeeName, setNewEmployeeName] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newLocationName, setNewLocationName] = useState("");
+  const [newLocationProjectId, setNewLocationProjectId] = useState("");
+  const [newLocationAddress, setNewLocationAddress] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const timezone = useMemo(localTimezone, []);
@@ -94,6 +100,15 @@ export default function App() {
     const [projectResult, locationResult] = await Promise.all([api.projects(), api.locations()]);
     setProjects(projectResult.projects);
     setLocations(locationResult.locations);
+  }
+
+  async function refreshEmployees(): Promise<void> {
+    try {
+      const result = await api.employees(adminToken);
+      setEmployees(result.employees);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not load employees.");
+    }
   }
 
   async function refreshWeek(): Promise<void> {
@@ -180,6 +195,57 @@ export default function App() {
       setNotice(`Application status changed to ${next.status}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save status.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEmployee(): Promise<void> {
+    setBusy(true);
+    try {
+      const displayName = newEmployeeName.trim();
+      const created = await api.createEmployee({ displayName }, adminToken);
+      setEmployees((current) => [...current.filter((item) => item.userId !== created.userId), created].sort((a, b) => a.displayName.localeCompare(b.displayName)));
+      setNewEmployeeName("");
+      setNotice(`Added employee ${created.displayName} as ${created.employeeId}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not add employee.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProject(): Promise<void> {
+    setBusy(true);
+    try {
+      const name = newProjectName.trim();
+      const created = await api.createProject({ name }, adminToken);
+      setProjects((current) => [...current.filter((item) => item.projectId !== created.projectId), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewProjectName("");
+      setNotice(`Added project ${created.name} as ${created.projectId}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not add project.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveLocation(): Promise<void> {
+    setBusy(true);
+    try {
+      const name = newLocationName.trim();
+      const created = await api.createLocation({
+        projectId: newLocationProjectId || null,
+        name,
+        approximateAddress: newLocationAddress.trim()
+      }, adminToken);
+      setLocations((current) => [...current.filter((item) => item.locationId !== created.locationId), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewLocationName("");
+      setNewLocationProjectId("");
+      setNewLocationAddress("");
+      setNotice(`Added location ${created.name} as ${created.locationId}.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not add location.");
     } finally {
       setBusy(false);
     }
@@ -291,25 +357,78 @@ export default function App() {
       )}
 
       {view === "admin" && (
-        <section className="panel">
-          <h2>Owner status switch</h2>
-          <label>
-            Admin token
-            <input value={adminToken} onChange={(event) => setAdminToken(event.target.value)} />
-          </label>
-          <label>
-            Status
-            <select value={adminStatus} onChange={(event) => setAdminStatus(event.target.value as AppStatus)}>
-              <option value="ACTIVE">ACTIVE</option>
-              <option value="READ_ONLY">READ_ONLY</option>
-              <option value="DISABLED">DISABLED</option>
-            </select>
-          </label>
-          <label>
-            Message
-            <input value={adminMessage} onChange={(event) => setAdminMessage(event.target.value)} />
-          </label>
-          <button disabled={busy} onClick={() => void saveStatus()}>Save Status</button>
+        <section className="panel admin-panel">
+          <div className="section-heading">
+            <h2>Admin</h2>
+            <button className="secondary" disabled={busy} onClick={() => void refreshEmployees()}>Load Employees</button>
+          </div>
+
+          <div className="admin-grid">
+            <section className="admin-section">
+              <h3>Owner status switch</h3>
+              <label>
+                Admin token
+                <input value={adminToken} onChange={(event) => setAdminToken(event.target.value)} />
+              </label>
+              <label>
+                Status
+                <select value={adminStatus} onChange={(event) => setAdminStatus(event.target.value as AppStatus)}>
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="READ_ONLY">READ_ONLY</option>
+                  <option value="DISABLED">DISABLED</option>
+                </select>
+              </label>
+              <label>
+                Message
+                <input value={adminMessage} onChange={(event) => setAdminMessage(event.target.value)} />
+              </label>
+              <button disabled={busy} onClick={() => void saveStatus()}>Save Status</button>
+            </section>
+
+            <section className="admin-section">
+              <h3>Add employee</h3>
+              <label>
+                Display name
+                <input value={newEmployeeName} onChange={(event) => setNewEmployeeName(event.target.value)} />
+              </label>
+              <button disabled={busy} onClick={() => void saveEmployee()}>Add Employee</button>
+            </section>
+
+            <section className="admin-section">
+              <h3>Add project</h3>
+              <label>
+                Project name
+                <input value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} />
+              </label>
+              <button disabled={busy} onClick={() => void saveProject()}>Add Project</button>
+            </section>
+
+            <section className="admin-section">
+              <h3>Add location</h3>
+              <label>
+                Location name
+                <input value={newLocationName} onChange={(event) => setNewLocationName(event.target.value)} />
+              </label>
+              <label>
+                Project
+                <select value={newLocationProjectId} onChange={(event) => setNewLocationProjectId(event.target.value)}>
+                  <option value="">Any project</option>
+                  {projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}
+                </select>
+              </label>
+              <label>
+                Approximate address
+                <input value={newLocationAddress} onChange={(event) => setNewLocationAddress(event.target.value)} />
+              </label>
+              <button disabled={busy} onClick={() => void saveLocation()}>Add Location</button>
+            </section>
+          </div>
+
+          <div className="admin-lists">
+            <AdminList title="Employees" empty="Load employees to view them." items={employees.map((item) => `${item.displayName} · ${item.employeeId}`)} />
+            <AdminList title="Projects" empty="No projects." items={projects.map((item) => `${item.name} · ${item.projectId}`)} />
+            <AdminList title="Locations" empty="No locations." items={locations.map((item) => `${item.name} · ${item.approximateAddress ?? "No address"}`)} />
+          </div>
         </section>
       )}
     </main>
@@ -348,5 +467,14 @@ function Row({ left, right }: { left: string; right: string }) {
       <strong>{left}</strong>
       <span>{right}</span>
     </div>
+  );
+}
+
+function AdminList({ title, empty, items }: { title: string; empty: string; items: string[] }) {
+  return (
+    <section className="admin-list">
+      <h3>{title}</h3>
+      {items.length === 0 ? <p className="helper-text">{empty}</p> : items.map((item) => <p key={item}>{item}</p>)}
+    </section>
   );
 }

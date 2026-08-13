@@ -1,8 +1,15 @@
 import type {
   AppStatusRecord,
   AppStatus,
+  CreateEmployeeRequest,
+  CreateLocationRequest,
+  CreateProjectRequest,
+  EmployeeDto,
+  EmployeesResponse,
   EventSubmission,
+  LocationDto,
   LocationsResponse,
+  ProjectDto,
   ProjectsResponse,
   SyncBatchResponse,
   WeeklyTimesheetResponse
@@ -34,6 +41,7 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
 
 export const api = {
   appStatus: () => request<AppStatusRecord>("/app-status"),
+  employees: (adminToken: string) => request<EmployeesResponse>("/admin/employees", { adminToken }),
   projects: () => request<ProjectsResponse>("/projects"),
   locations: () => request<LocationsResponse>("/locations"),
   syncBatch: (events: EventSubmission[]) => request<SyncBatchResponse>("/sync/batch", { method: "POST", body: JSON.stringify({ events }) }),
@@ -44,5 +52,23 @@ export const api = {
       method: "POST",
       adminToken,
       body: JSON.stringify({ status, message })
+    }),
+  createEmployee: (input: CreateEmployeeRequest, adminToken: string) =>
+    request<EmployeeDto>("/admin/employees", {
+      method: "POST",
+      adminToken,
+      body: JSON.stringify(input)
+    }),
+  createProject: (input: CreateProjectRequest, adminToken: string) =>
+    request<ProjectDto>("/admin/projects", {
+      method: "POST",
+      adminToken,
+      body: JSON.stringify(input)
+    }),
+  createLocation: (input: CreateLocationRequest, adminToken: string) =>
+    request<LocationDto>("/admin/locations", {
+      method: "POST",
+      adminToken,
+      body: JSON.stringify(input)
     })
 };

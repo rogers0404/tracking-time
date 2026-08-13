@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { AppStatusRecord, EventSubmission, ProjectDto, TrackingEventDto } from "@tracking/contracts";
+import type { AppStatusRecord, EventSubmission, LocationDto, ProjectDto, TrackingEventDto } from "@tracking/contracts";
 import { buildWeeklyTimesheet, submitEvent, syncBatch, type DomainServices } from "./index.js";
 
 const user = { userId: "u1", employeeId: "emp-1", roles: ["employee"] };
@@ -110,7 +110,7 @@ function event(eventId: string, eventType: EventSubmission["eventType"], offline
 function memoryServices(appStatus?: AppStatusRecord): DomainServices {
   const events: TrackingEventDto[] = [];
   const projects: ProjectDto[] = [{ projectId: "project-1", name: "Build Site", active: true }, { projectId: "project-2", name: "Other Site", active: true }];
-  const locations = [{ locationId: "loc-1", projectId: "project-1", name: "Main Office", latitude: 40.75, longitude: -73.99, active: true }];
+  const locations: LocationDto[] = [{ locationId: "loc-1", projectId: "project-1", name: "Main Office", approximateAddress: null, latitude: 40.75, longitude: -73.99, active: true }];
   const status = appStatus ?? { status: "ACTIVE", message: "Active", updatedAt: "2026-08-10T00:00:00.000Z", updatedBy: "test" };
   return {
     clock: { now: () => new Date("2026-08-10T21:00:00.000Z") },
@@ -123,7 +123,15 @@ function memoryServices(appStatus?: AppStatusRecord): DomainServices {
         events.push(eventItem);
       }
     },
-    projects: { listActive: async () => projects, findById: async (projectId) => projects.find((item) => item.projectId === projectId) ?? null },
-    locations: { listActive: async () => locations, findById: async (locationId) => locations.find((item) => item.locationId === locationId) ?? null }
+    projects: {
+      listActive: async () => projects,
+      findById: async (projectId) => projects.find((item) => item.projectId === projectId) ?? null,
+      create: async (input) => ({ projectId: input.projectId ?? `project-${projects.length + 1}`, name: input.name, active: true })
+    },
+    locations: {
+      listActive: async () => locations,
+      findById: async (locationId) => locations.find((item) => item.locationId === locationId) ?? null,
+      create: async (input) => ({ locationId: input.locationId ?? `loc-${locations.length + 1}`, projectId: input.projectId, name: input.name, approximateAddress: input.approximateAddress, latitude: input.latitude, longitude: input.longitude, active: true })
+    }
   };
 }

@@ -1,6 +1,10 @@
 import type {
   AppStatusRecord,
   AuthenticatedUser,
+  CreateEmployeeRequest,
+  CreateLocationRecord,
+  CreateProjectRequest,
+  EmployeeDto,
   EventSubmission,
   LocationDto,
   ProjectDto,
@@ -22,11 +26,13 @@ export type EventRepository = {
 export type ProjectRepository = {
   listActive(): Promise<ProjectDto[]>;
   findById(projectId: string): Promise<ProjectDto | null>;
+  create(input: CreateProjectRequest): Promise<ProjectDto>;
 };
 
 export type LocationRepository = {
   listActive(): Promise<LocationDto[]>;
   findById(locationId: string): Promise<LocationDto | null>;
+  create(input: CreateLocationRecord): Promise<LocationDto>;
 };
 
 export type AppStatusRepository = {
@@ -36,6 +42,8 @@ export type AppStatusRepository = {
 
 export type UserRepository = {
   findAuthenticatedUser(userId: string): Promise<AuthenticatedUser | null>;
+  list(): Promise<EmployeeDto[]>;
+  create(input: CreateEmployeeRequest): Promise<EmployeeDto>;
 };
 
 export type DomainServices = {

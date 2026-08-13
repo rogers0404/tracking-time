@@ -1,8 +1,8 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { AppStatusRecord, AuthenticatedUser, LocationDto, ProjectDto, TrackingEventDto } from "@tracking/contracts";
-import type { AppStatusRepository, EventRepository, LocationRepository, ProjectRepository, UserRepository } from "@tracking/domain";
+import type { AppStatusRecord, AuthenticatedUser, CreateEmployeeRequest, CreateLocationRecord, CreateProjectRequest, EmployeeDto, LocationDto, ProjectDto, TrackingEventDto } from "@tracking/contracts";
+import { DomainError, type AppStatusRepository, type EventRepository, type LocationRepository, type ProjectRepository, type UserRepository } from "@tracking/domain";
 
 export function openDatabase(databasePath: string): DatabaseSync {
   mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -27,6 +27,7 @@ export function migrate(db: DatabaseSync): void {
       location_id TEXT PRIMARY KEY,
       project_id TEXT,
       name TEXT NOT NULL,
+      approximate_address TEXT,
       latitude REAL,
       longitude REAL,
       active INTEGER NOT NULL
@@ -55,6 +56,10 @@ export function migrate(db: DatabaseSync): void {
       updated_by TEXT NOT NULL
     );
   `);
+  const locationColumns = db.prepare("PRAGMA table_info(locations)").all().map((row) => String((row as { name: unknown }).name));
+  if (!locationColumns.includes("approximate_address")) {
+    db.exec("ALTER TABLE locations ADD COLUMN approximate_address TEXT");
+  }
 }
 
 export function seed(db: DatabaseSync): void {
@@ -120,6 +125,17 @@ export class SqliteProjectRepository implements ProjectRepository {
     const row = this.db.prepare("SELECT * FROM projects WHERE project_id = ?").get(projectId);
     return row ? toProject(row as ProjectRow) : null;
   }
+  async create(input: CreateProjectRequest): Promise<ProjectDto> {
+    const projectId = input.projectId ?? nextSequentialId(this.db, "projects", "project_id", "project");
+    try {
+      this.db.prepare("INSERT INTO projects(project_id, name, active) VALUES(?, ?, 1)").run(projectId, input.name);
+    } catch (error) {
+      throw mapSqliteConstraint(error, "Project ID already exists.");
+    }
+    const created = await this.findById(projectId);
+    if (!created) throw new DomainError("Could not create project.", "BAD_REQUEST");
+    return created;
+  }
 }
 
 export class SqliteLocationRepository implements LocationRepository {
@@ -130,6 +146,19 @@ export class SqliteLocationRepository implements LocationRepository {
   async findById(locationId: string): Promise<LocationDto | null> {
     const row = this.db.prepare("SELECT * FROM locations WHERE location_id = ?").get(locationId);
     return row ? toLocation(row as LocationRow) : null;
+  }
+  async create(input: CreateLocationRecord): Promise<LocationDto> {
+    const locationId = input.locationId ?? nextSequentialId(this.db, "locations", "location_id", "loc");
+    try {
+      this.db
+        .prepare("INSERT INTO locations(location_id, project_id, name, approximate_address, latitude, longitude, active) VALUES(?, ?, ?, ?, ?, ?, 1)")
+        .run(locationId, input.projectId, input.name, input.approximateAddress, input.latitude, input.longitude);
+    } catch (error) {
+      throw mapSqliteConstraint(error, "Location ID already exists.");
+    }
+    const created = await this.findById(locationId);
+    if (!created) throw new DomainError("Could not create location.", "BAD_REQUEST");
+    return created;
   }
 }
 
@@ -154,13 +183,30 @@ export class SqliteUserRepository implements UserRepository {
     const row = this.db.prepare("SELECT * FROM users WHERE user_id = ?").get(userId) as UserRow | undefined;
     return row ? { userId: row.user_id, employeeId: row.employee_id, roles: JSON.parse(row.roles_json) as string[] } : null;
   }
+  async list(): Promise<EmployeeDto[]> {
+    return this.db.prepare("SELECT * FROM users ORDER BY display_name").all().map((row) => toEmployee(row as UserRow));
+  }
+  async create(input: CreateEmployeeRequest): Promise<EmployeeDto> {
+    const employeeId = input.employeeId ?? nextSequentialId(this.db, "users", "employee_id", "emp");
+    const userId = input.userId ?? nextSequentialId(this.db, "users", "user_id", "user");
+    try {
+      this.db
+        .prepare("INSERT INTO users(user_id, employee_id, display_name, roles_json) VALUES(?, ?, ?, ?)")
+        .run(userId, employeeId, input.displayName, JSON.stringify(["employee"]));
+    } catch (error) {
+      throw mapSqliteConstraint(error, "User ID or employee ID already exists.");
+    }
+    const row = this.db.prepare("SELECT * FROM users WHERE user_id = ?").get(userId) as UserRow | undefined;
+    if (!row) throw new DomainError("Could not create employee.", "BAD_REQUEST");
+    return toEmployee(row);
+  }
 }
 
 type EventRow = Record<string, unknown>;
 type ProjectRow = Record<string, unknown>;
 type LocationRow = Record<string, unknown>;
 type StatusRow = { status: string; message: string; updated_at: string; updated_by: string };
-type UserRow = { user_id: string; employee_id: string; roles_json: string };
+type UserRow = { user_id: string; employee_id: string; display_name: string; roles_json: string };
 
 function toEvent(row: EventRow): TrackingEventDto {
   return {
@@ -189,8 +235,47 @@ function toLocation(row: LocationRow): LocationDto {
     locationId: String(row.location_id),
     projectId: row.project_id === null ? null : String(row.project_id),
     name: String(row.name),
+    approximateAddress: row.approximate_address === null || row.approximate_address === undefined ? null : String(row.approximate_address),
     latitude: row.latitude === null ? null : Number(row.latitude),
     longitude: row.longitude === null ? null : Number(row.longitude),
     active: Number(row.active) === 1
   };
+}
+
+function toEmployee(row: UserRow): EmployeeDto {
+  return {
+    userId: row.user_id,
+    employeeId: row.employee_id,
+    displayName: row.display_name,
+    roles: JSON.parse(row.roles_json) as string[]
+  };
+}
+
+function mapSqliteConstraint(error: unknown, message: string): Error {
+  if (error instanceof Error && error.message.includes("constraint")) return new DomainError(message, "CONFLICT");
+  return error instanceof Error ? error : new Error("Database write failed.");
+}
+
+function nextSequentialId(db: DatabaseSync, tableName: "users" | "projects" | "locations", columnName: "user_id" | "employee_id" | "project_id" | "location_id", prefix: string): string {
+  const rows = db.prepare(`SELECT ${columnName} AS id FROM ${tableName}`).all() as Array<{ id: unknown }>;
+  const pattern = new RegExp(`^${escapeRegExp(prefix)}-(\\d+)$`);
+  const used = new Set<string>();
+  let max = 0;
+  for (const row of rows) {
+    const id = String(row.id);
+    used.add(id);
+    const match = pattern.exec(id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  let next = max + 1;
+  let candidate = `${prefix}-${next}`;
+  while (used.has(candidate)) {
+    next += 1;
+    candidate = `${prefix}-${next}`;
+  }
+  return candidate;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

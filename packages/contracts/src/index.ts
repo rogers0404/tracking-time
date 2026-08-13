@@ -13,6 +13,13 @@ export type AuthenticatedUser = {
   roles: string[];
 };
 
+export type EmployeeDto = {
+  userId: string;
+  employeeId: string;
+  displayName: string;
+  roles: string[];
+};
+
 export type AppStatusRecord = {
   status: AppStatus;
   message: string;
@@ -30,9 +37,33 @@ export type LocationDto = {
   locationId: string;
   projectId: string | null;
   name: string;
+  approximateAddress: string | null;
   latitude: number | null;
   longitude: number | null;
   active: boolean;
+};
+
+export type CreateEmployeeRequest = {
+  userId?: string;
+  employeeId?: string;
+  displayName: string;
+};
+
+export type CreateProjectRequest = {
+  projectId?: string;
+  name: string;
+};
+
+export type CreateLocationRequest = {
+  locationId?: string;
+  projectId: string | null;
+  name: string;
+  approximateAddress: string;
+};
+
+export type CreateLocationRecord = CreateLocationRequest & {
+  latitude: number;
+  longitude: number;
 };
 
 export type TrackingEventDto = {
@@ -103,4 +134,5 @@ export type WeeklyTimesheetResponse = {
 
 export type ProjectsResponse = { projects: ProjectDto[] };
 export type LocationsResponse = { locations: LocationDto[] };
+export type EmployeesResponse = { employees: EmployeeDto[] };
 export type ApiErrorResponse = { message: string };
