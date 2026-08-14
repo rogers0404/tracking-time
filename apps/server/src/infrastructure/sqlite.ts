@@ -1,7 +1,8 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { AppStatusRecord, AuthenticatedUser, CreateEmployeeRequest, CreateLocationRecord, CreateProjectRequest, EmployeeDto, LocationDto, ProjectDto, TrackingEventDto } from "@tracking/contracts";
+import type { AppStatusRecord, AuthenticatedUser, CreateEmployeeRequest, CreateLocationRecord, CreateProjectRequest, EmployeeCreatedResponse, EmployeeDto, EmployeeLoginResponse, LocationDto, ProjectDto, TrackingEventDto } from "@tracking/contracts";
 import { DomainError, type AppStatusRepository, type EventRepository, type LocationRepository, type ProjectRepository, type UserRepository } from "@tracking/domain";
 
 export function openDatabase(databasePath: string): DatabaseSync {
@@ -16,7 +17,10 @@ export function migrate(db: DatabaseSync): void {
       user_id TEXT PRIMARY KEY,
       employee_id TEXT NOT NULL UNIQUE,
       display_name TEXT NOT NULL,
-      roles_json TEXT NOT NULL
+      cellphone TEXT,
+      roles_json TEXT NOT NULL,
+      access_code_hash TEXT,
+      access_code_created_at TEXT
     );
     CREATE TABLE IF NOT EXISTS projects (
       project_id TEXT PRIMARY KEY,
@@ -55,10 +59,28 @@ export function migrate(db: DatabaseSync): void {
       updated_at TEXT NOT NULL,
       updated_by TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS session_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      device_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY(user_id) REFERENCES users(user_id)
+    );
   `);
   const locationColumns = db.prepare("PRAGMA table_info(locations)").all().map((row) => String((row as { name: unknown }).name));
   if (!locationColumns.includes("approximate_address")) {
     db.exec("ALTER TABLE locations ADD COLUMN approximate_address TEXT");
+  }
+  const userColumns = db.prepare("PRAGMA table_info(users)").all().map((row) => String((row as { name: unknown }).name));
+  if (!userColumns.includes("access_code_hash")) {
+    db.exec("ALTER TABLE users ADD COLUMN access_code_hash TEXT");
+  }
+  if (!userColumns.includes("access_code_created_at")) {
+    db.exec("ALTER TABLE users ADD COLUMN access_code_created_at TEXT");
+  }
+  if (!userColumns.includes("cellphone")) {
+    db.exec("ALTER TABLE users ADD COLUMN cellphone TEXT");
   }
 }
 
@@ -66,6 +88,7 @@ export function seed(db: DatabaseSync): void {
   const now = new Date().toISOString();
   db.prepare("INSERT OR IGNORE INTO app_status(singleton_id, status, message, updated_at, updated_by) VALUES(1, ?, ?, ?, ?)").run("ACTIVE", "Service is available.", now, "seed");
   db.prepare("INSERT OR IGNORE INTO users(user_id, employee_id, display_name, roles_json) VALUES(?, ?, ?, ?)").run("local-user", "emp-1", "Local Employee", JSON.stringify(["employee"]));
+  db.prepare("UPDATE users SET access_code_hash = ?, access_code_created_at = ? WHERE user_id = ? AND access_code_hash IS NULL").run(hashSecret("000000"), now, "local-user");
   db.prepare("INSERT OR IGNORE INTO projects(project_id, name, active) VALUES(?, ?, ?)").run("project-1", "Build Site Alpha", 1);
   db.prepare("INSERT OR IGNORE INTO projects(project_id, name, active) VALUES(?, ?, ?)").run("project-2", "Warehouse Retrofit", 1);
   db.prepare("INSERT OR IGNORE INTO locations(location_id, project_id, name, latitude, longitude, active) VALUES(?, ?, ?, ?, ?, ?)").run("loc-1", "project-1", "Main Office", 40.7505, -73.9934, 1);
@@ -183,22 +206,53 @@ export class SqliteUserRepository implements UserRepository {
     const row = this.db.prepare("SELECT * FROM users WHERE user_id = ?").get(userId) as UserRow | undefined;
     return row ? { userId: row.user_id, employeeId: row.employee_id, roles: JSON.parse(row.roles_json) as string[] } : null;
   }
+  async findAuthenticatedUserBySessionToken(token: string): Promise<AuthenticatedUser | null> {
+    const row = this.db
+      .prepare(
+        `SELECT users.* FROM session_tokens
+         INNER JOIN users ON users.user_id = session_tokens.user_id
+         WHERE session_tokens.token_hash = ? AND session_tokens.expires_at > ?`
+      )
+      .get(hashSecret(token), new Date().toISOString()) as UserRow | undefined;
+    return row ? { userId: row.user_id, employeeId: row.employee_id, roles: JSON.parse(row.roles_json) as string[] } : null;
+  }
   async list(): Promise<EmployeeDto[]> {
     return this.db.prepare("SELECT * FROM users ORDER BY display_name").all().map((row) => toEmployee(row as UserRow));
   }
-  async create(input: CreateEmployeeRequest): Promise<EmployeeDto> {
+  async create(input: CreateEmployeeRequest): Promise<EmployeeCreatedResponse> {
     const employeeId = input.employeeId ?? nextSequentialId(this.db, "users", "employee_id", "emp");
     const userId = input.userId ?? nextSequentialId(this.db, "users", "user_id", "user");
+    const accessCode = createAccessCode();
+    const now = new Date().toISOString();
     try {
       this.db
-        .prepare("INSERT INTO users(user_id, employee_id, display_name, roles_json) VALUES(?, ?, ?, ?)")
-        .run(userId, employeeId, input.displayName, JSON.stringify(["employee"]));
+        .prepare("INSERT INTO users(user_id, employee_id, display_name, cellphone, roles_json, access_code_hash, access_code_created_at) VALUES(?, ?, ?, ?, ?, ?, ?)")
+        .run(userId, employeeId, input.displayName, input.cellphone ?? null, JSON.stringify(["employee"]), hashSecret(accessCode), now);
     } catch (error) {
       throw mapSqliteConstraint(error, "User ID or employee ID already exists.");
     }
     const row = this.db.prepare("SELECT * FROM users WHERE user_id = ?").get(userId) as UserRow | undefined;
     if (!row) throw new DomainError("Could not create employee.", "BAD_REQUEST");
-    return toEmployee(row);
+    return { employee: toEmployee(row), accessCode };
+  }
+  async login(employeeId: string, accessCode: string, deviceId: string): Promise<EmployeeLoginResponse> {
+    const row = this.db.prepare("SELECT * FROM users WHERE employee_id = ?").get(employeeId) as UserRow | undefined;
+    if (!row?.access_code_hash || !secureEqual(hashSecret(accessCode), row.access_code_hash)) {
+      throw Object.assign(new Error("Invalid employee ID or access code."), { statusCode: 401 });
+    }
+
+    const token = randomBytes(32).toString("base64url");
+    const createdAt = new Date();
+    const expiresAt = new Date(createdAt);
+    expiresAt.setUTCDate(expiresAt.getUTCDate() + 30);
+    this.db
+      .prepare("INSERT INTO session_tokens(token_hash, user_id, device_id, created_at, expires_at) VALUES(?, ?, ?, ?, ?)")
+      .run(hashSecret(token), row.user_id, deviceId, createdAt.toISOString(), expiresAt.toISOString());
+
+    return {
+      employee: toEmployee(row),
+      session: { token, expiresAt: expiresAt.toISOString() }
+    };
   }
 }
 
@@ -206,7 +260,7 @@ type EventRow = Record<string, unknown>;
 type ProjectRow = Record<string, unknown>;
 type LocationRow = Record<string, unknown>;
 type StatusRow = { status: string; message: string; updated_at: string; updated_by: string };
-type UserRow = { user_id: string; employee_id: string; display_name: string; roles_json: string };
+type UserRow = { user_id: string; employee_id: string; display_name: string; cellphone?: string | null; roles_json: string; access_code_hash?: string | null };
 
 function toEvent(row: EventRow): TrackingEventDto {
   return {
@@ -247,6 +301,7 @@ function toEmployee(row: UserRow): EmployeeDto {
     userId: row.user_id,
     employeeId: row.employee_id,
     displayName: row.display_name,
+    cellphone: row.cellphone ?? null,
     roles: JSON.parse(row.roles_json) as string[]
   };
 }
@@ -278,4 +333,24 @@ function nextSequentialId(db: DatabaseSync, tableName: "users" | "projects" | "l
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function createAccessCode(): string {
+  return String(randomInt(100000, 999999));
+}
+
+function randomInt(min: number, max: number): number {
+  const range = max - min + 1;
+  const value = randomBytes(4).readUInt32BE(0);
+  return min + (value % range);
+}
+
+function hashSecret(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function secureEqual(left: string, right: string): boolean {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
 }

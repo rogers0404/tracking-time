@@ -4,7 +4,9 @@ import type {
   CreateEmployeeRequest,
   CreateLocationRecord,
   CreateProjectRequest,
+  EmployeeCreatedResponse,
   EmployeeDto,
+  EmployeeLoginResponse,
   EventSubmission,
   LocationDto,
   ProjectDto,
@@ -42,8 +44,10 @@ export type AppStatusRepository = {
 
 export type UserRepository = {
   findAuthenticatedUser(userId: string): Promise<AuthenticatedUser | null>;
+  findAuthenticatedUserBySessionToken(token: string): Promise<AuthenticatedUser | null>;
   list(): Promise<EmployeeDto[]>;
-  create(input: CreateEmployeeRequest): Promise<EmployeeDto>;
+  create(input: CreateEmployeeRequest): Promise<EmployeeCreatedResponse>;
+  login(employeeId: string, accessCode: string, deviceId: string): Promise<EmployeeLoginResponse>;
 };
 
 export type DomainServices = {

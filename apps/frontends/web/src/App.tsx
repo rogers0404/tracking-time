@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { AppStatus, AppStatusRecord, EmployeeDto, EventSubmission, LocationDto, ProjectDto, TrackingEventDto, WeeklyTimesheetResponse } from "@tracking/contracts";
-import { api } from "./api";
+import type { AppStatus, AppStatusRecord, EmployeeCreatedResponse, EmployeeDto, EmployeeLoginResponse, EventSubmission, LocationDto, ProjectDto, TrackingEventDto, WeeklyTimesheetResponse } from "@tracking/contracts";
+import { api, setApiSessionToken } from "./api";
 import { ADMIN_TOKEN, LOCAL_EMPLOYEE_ID } from "./config";
 import { currentMonday, dateKeyInTimeZone, formatDateTime, localTimezone } from "./dates";
 import { captureLocation } from "./location";
-import { getDeviceId, listLocalEvents, saveLocalEvent, setLastKnownStatus } from "./storage";
+import { clearEmployeeSession, getDeviceId, getEmployeeSession, listLocalEvents, saveEmployeeSession, saveLocalEvent, setLastKnownStatus } from "./storage";
 import { syncQueuedEvents } from "./sync";
 import type { LocalQueuedEvent } from "./types";
 import "./styles.css";
@@ -21,6 +21,9 @@ const defaultStatus: AppStatusRecord = {
 export default function App() {
   const [view, setView] = useState<View>("clock");
   const [employeeId, setEmployeeId] = useState(LOCAL_EMPLOYEE_ID);
+  const [authSession, setAuthSession] = useState<EmployeeLoginResponse | null>(null);
+  const [loginEmployeeId, setLoginEmployeeId] = useState("");
+  const [loginAccessCode, setLoginAccessCode] = useState("");
   const [status, setStatus] = useState<AppStatusRecord>(defaultStatus);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [locations, setLocations] = useState<LocationDto[]>([]);
@@ -33,7 +36,9 @@ export default function App() {
   const [adminToken, setAdminToken] = useState(ADMIN_TOKEN);
   const [adminStatus, setAdminStatus] = useState<AppStatus>("ACTIVE");
   const [adminMessage, setAdminMessage] = useState("Service is available.");
+  const [lastCreatedEmployee, setLastCreatedEmployee] = useState<EmployeeCreatedResponse | null>(null);
   const [newEmployeeName, setNewEmployeeName] = useState("");
+  const [newEmployeeCellphone, setNewEmployeeCellphone] = useState("");
   const [newProjectName, setNewProjectName] = useState("");
   const [newLocationName, setNewLocationName] = useState("");
   const [newLocationProjectId, setNewLocationProjectId] = useState("");
@@ -57,7 +62,13 @@ export default function App() {
   const canCheckOut = writable && !busy && checkedInToday && !checkedOutToday;
 
   useEffect(() => {
-    void boot();
+    const saved = getEmployeeSession();
+    if (saved) {
+      setAuthSession(saved);
+      setEmployeeId(saved.employee.employeeId);
+      setApiSessionToken(saved.session.token);
+      void boot();
+    }
     const onOnline = () => void syncAndRefresh();
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
@@ -137,6 +148,34 @@ export default function App() {
     }
   }
 
+  async function login(): Promise<void> {
+    setBusy(true);
+    try {
+      const next = await api.login(loginEmployeeId.trim(), loginAccessCode.trim(), getDeviceId());
+      saveEmployeeSession(next);
+      setApiSessionToken(next.session.token);
+      setAuthSession(next);
+      setEmployeeId(next.employee.employeeId);
+      setLoginEmployeeId("");
+      setLoginAccessCode("");
+      setNotice(`Signed in as ${next.employee.displayName}.`);
+      await boot();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not sign in.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logout(): void {
+    clearEmployeeSession();
+    setApiSessionToken(null);
+    setAuthSession(null);
+    setWeekly(null);
+    setLocalEvents([]);
+    setNotice("");
+  }
+
   async function punch(eventType: EventSubmission["eventType"]): Promise<void> {
     if (eventType === "CHECK_IN" && checkedInToday) {
       setNotice("You already checked in today.");
@@ -204,10 +243,12 @@ export default function App() {
     setBusy(true);
     try {
       const displayName = newEmployeeName.trim();
-      const created = await api.createEmployee({ displayName }, adminToken);
-      setEmployees((current) => [...current.filter((item) => item.userId !== created.userId), created].sort((a, b) => a.displayName.localeCompare(b.displayName)));
+      const created = await api.createEmployee({ displayName, cellphone: newEmployeeCellphone.trim() || undefined }, adminToken);
+      setEmployees((current) => [...current.filter((item) => item.userId !== created.employee.userId), created.employee].sort((a, b) => a.displayName.localeCompare(b.displayName)));
       setNewEmployeeName("");
-      setNotice(`Added employee ${created.displayName} as ${created.employeeId}.`);
+      setNewEmployeeCellphone("");
+      setLastCreatedEmployee(created);
+      setNotice(`Added employee ${created.employee.displayName} as ${created.employee.employeeId}.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not add employee.");
     } finally {
@@ -270,16 +311,36 @@ export default function App() {
 
       {notice && <section className="banner neutral">{notice}</section>}
 
+      {!authSession && (
+        <section className="panel login-panel">
+          <h2>Employee sign in</h2>
+          <label>
+            Employee ID
+            <input value={loginEmployeeId} onChange={(event) => setLoginEmployeeId(event.target.value)} />
+          </label>
+          <label>
+            Access code
+            <input inputMode="numeric" value={loginAccessCode} onChange={(event) => setLoginAccessCode(event.target.value)} />
+          </label>
+          <button disabled={busy} onClick={() => void login()}>Sign In</button>
+        </section>
+      )}
+
+      {authSession && (
+        <>
+
       <section className="identity-row">
-        <label>
-          Employee ID
-          <input value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} />
-        </label>
+        <div className="signed-in-box">
+          <span>Signed in</span>
+          <strong>{authSession.employee.displayName}</strong>
+          <small>{authSession.employee.employeeId}</small>
+        </div>
         <label>
           Week start
           <input type="date" value={weekStart} onChange={(event) => setWeekStart(event.target.value)} />
         </label>
         <button className="secondary" onClick={() => void refreshWeek()}>Refresh Week</button>
+        <button className="secondary" onClick={logout}>Sign Out</button>
       </section>
 
       <nav className="tabs">
@@ -391,7 +452,12 @@ export default function App() {
                 Display name
                 <input value={newEmployeeName} onChange={(event) => setNewEmployeeName(event.target.value)} />
               </label>
+              <label>
+                Cellphone
+                <input inputMode="tel" value={newEmployeeCellphone} onChange={(event) => setNewEmployeeCellphone(event.target.value)} />
+              </label>
               <button disabled={busy} onClick={() => void saveEmployee()}>Add Employee</button>
+              {lastCreatedEmployee && <AccessCodePanel created={lastCreatedEmployee} />}
             </section>
 
             <section className="admin-section">
@@ -425,11 +491,13 @@ export default function App() {
           </div>
 
           <div className="admin-lists">
-            <AdminList title="Employees" empty="Load employees to view them." items={employees.map((item) => `${item.displayName} · ${item.employeeId}`)} />
+            <AdminList title="Employees" empty="Load employees to view them." items={employees.map((item) => `${item.displayName} · ${item.employeeId}${item.cellphone ? ` · ${item.cellphone}` : ""}`)} />
             <AdminList title="Projects" empty="No projects." items={projects.map((item) => `${item.name} · ${item.projectId}`)} />
             <AdminList title="Locations" empty="No locations." items={locations.map((item) => `${item.name} · ${item.approximateAddress ?? "No address"}`)} />
           </div>
         </section>
+      )}
+        </>
       )}
     </main>
   );
@@ -477,4 +545,26 @@ function AdminList({ title, empty, items }: { title: string; empty: string; item
       {items.length === 0 ? <p className="helper-text">{empty}</p> : items.map((item) => <p key={item}>{item}</p>)}
     </section>
   );
+}
+
+function AccessCodePanel({ created }: { created: EmployeeCreatedResponse }) {
+  const message = `Hello ${created.employee.displayName}, your time tracking login is: Employee ID: ${created.employee.employeeId} Access Code: ${created.accessCode}`;
+  const phoneDigits = created.employee.cellphone ? digitsOnly(created.employee.cellphone) : "";
+  const whatsappHref = phoneDigits ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}` : "";
+  const smsHref = phoneDigits ? `sms:+${phoneDigits}?body=${encodeURIComponent(message)}` : "";
+  return (
+    <div className="access-code">
+      <strong>{created.employee.displayName}: {created.employee.employeeId} / {created.accessCode}</strong>
+      {created.employee.cellphone && (
+        <div className="send-links">
+          <a href={whatsappHref} target="_blank" rel="noreferrer">WhatsApp</a>
+          <a href={smsHref}>SMS</a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, "");
 }

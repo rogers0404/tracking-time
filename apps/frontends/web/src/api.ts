@@ -4,8 +4,10 @@ import type {
   CreateEmployeeRequest,
   CreateLocationRequest,
   CreateProjectRequest,
+  EmployeeCreatedResponse,
   EmployeeDto,
   EmployeesResponse,
+  EmployeeLoginResponse,
   EventSubmission,
   LocationDto,
   LocationsResponse,
@@ -20,11 +22,21 @@ type RequestOptions = RequestInit & {
   adminToken?: string;
 };
 
+let sessionToken: string | null = null;
+
+export function setApiSessionToken(token: string | null): void {
+  sessionToken = token;
+}
+
 async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
   headers.set("x-user-id", LOCAL_USER_ID);
-  if (init.adminToken) headers.set("authorization", `Bearer ${init.adminToken}`);
+  if (init.adminToken) {
+    headers.set("authorization", `Bearer ${init.adminToken}`);
+  } else if (sessionToken) {
+    headers.set("authorization", `Bearer ${sessionToken}`);
+  }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -40,6 +52,11 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
 }
 
 export const api = {
+  login: (employeeId: string, accessCode: string, deviceId: string) =>
+    request<EmployeeLoginResponse>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ employeeId, accessCode, deviceId })
+    }),
   appStatus: () => request<AppStatusRecord>("/app-status"),
   employees: (adminToken: string) => request<EmployeesResponse>("/admin/employees", { adminToken }),
   projects: () => request<ProjectsResponse>("/projects"),
@@ -54,7 +71,7 @@ export const api = {
       body: JSON.stringify({ status, message })
     }),
   createEmployee: (input: CreateEmployeeRequest, adminToken: string) =>
-    request<EmployeeDto>("/admin/employees", {
+    request<EmployeeCreatedResponse>("/admin/employees", {
       method: "POST",
       adminToken,
       body: JSON.stringify(input)

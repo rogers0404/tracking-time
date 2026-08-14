@@ -1,10 +1,11 @@
-import type { EventSubmission, SyncEventResult, SyncStatus } from "@tracking/contracts";
+import type { EmployeeLoginResponse, EventSubmission, SyncEventResult, SyncStatus } from "@tracking/contracts";
 import type { LocalQueuedEvent } from "./types";
 
 const dbName = "tracking-time-web";
 const dbVersion = 1;
 const eventStore = "events";
 const settingsStore = "settings";
+const sessionKey = "tracking-time-web-session";
 
 export async function saveLocalEvent(event: EventSubmission): Promise<void> {
   const db = await openDb();
@@ -61,6 +62,30 @@ export function getDeviceId(): string {
   const next = crypto.randomUUID();
   localStorage.setItem(key, next);
   return next;
+}
+
+export function saveEmployeeSession(session: EmployeeLoginResponse): void {
+  localStorage.setItem(sessionKey, JSON.stringify(session));
+}
+
+export function getEmployeeSession(): EmployeeLoginResponse | null {
+  const saved = localStorage.getItem(sessionKey);
+  if (!saved) return null;
+  try {
+    const parsed = JSON.parse(saved) as EmployeeLoginResponse;
+    if (Date.parse(parsed.session.expiresAt) <= Date.now()) {
+      clearEmployeeSession();
+      return null;
+    }
+    return parsed;
+  } catch {
+    clearEmployeeSession();
+    return null;
+  }
+}
+
+export function clearEmployeeSession(): void {
+  localStorage.removeItem(sessionKey);
 }
 
 async function updateEvents(eventIds: string[], updater: (event: LocalQueuedEvent) => LocalQueuedEvent): Promise<void> {

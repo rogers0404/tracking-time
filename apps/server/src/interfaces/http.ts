@@ -1,5 +1,5 @@
 import express from "express";
-import { APP_STATUSES, type CreateEmployeeRequest, type CreateLocationRequest, type CreateProjectRequest, type EventSubmission } from "@tracking/contracts";
+import { APP_STATUSES, type CreateEmployeeRequest, type CreateLocationRequest, type CreateProjectRequest, type EmployeeLoginRequest, type EventSubmission } from "@tracking/contracts";
 import { buildWeeklyTimesheet, DomainError, submitEvent, syncBatch, type DomainServices } from "@tracking/domain";
 import { authenticate, requireAdmin } from "./auth.js";
 import type { ServerConfig } from "../config.js";
@@ -14,6 +14,11 @@ export function createApp(config: ServerConfig, services: DomainServices, users:
   app.get("/health", (_request, response) => response.json({ ok: true }));
 
   const router = express.Router();
+  router.post("/auth/login", asyncHandler(async (request, response) => {
+    const input = parseEmployeeLogin(request.body);
+    response.json(await users.login(input.employeeId, input.accessCode, input.deviceId));
+  }));
+
   // Every product endpoint requires an authenticated identity. Health remains
   // unauthenticated so load balancers can probe the service.
   router.use(asyncHandler(async (request, _response, next) => {
@@ -96,15 +101,28 @@ function asyncHandler(handler: express.RequestHandler): express.RequestHandler {
   return (request, response, next) => Promise.resolve(handler(request, response, next)).catch(next);
 }
 
+function parseEmployeeLogin(body: unknown): EmployeeLoginRequest {
+  const input = asRecord(body);
+  const employeeId = clean(input.employeeId);
+  const accessCode = clean(input.accessCode);
+  const deviceId = clean(input.deviceId);
+  assertIdentifier(employeeId, "Employee ID");
+  if (!/^\d{6}$/.test(accessCode)) throw new DomainError("Access code must be 6 digits.", "BAD_REQUEST");
+  if (!deviceId) throw new DomainError("Device ID is required.", "BAD_REQUEST");
+  return { employeeId, accessCode, deviceId };
+}
+
 function parseEmployee(body: unknown): CreateEmployeeRequest {
   const input = asRecord(body);
   const userId = clean(input.userId);
   const employeeId = clean(input.employeeId);
   const displayName = clean(input.displayName);
+  const cellphone = clean(input.cellphone);
   if (userId) assertIdentifier(userId, "User ID");
   if (employeeId) assertIdentifier(employeeId, "Employee ID");
   if (!displayName) throw new DomainError("Display name is required.", "BAD_REQUEST");
-  return { userId: userId || undefined, employeeId: employeeId || undefined, displayName };
+  if (cellphone && !/^\+?[0-9][0-9\s().-]{6,24}$/.test(cellphone)) throw new DomainError("Cellphone must be a valid phone number.", "BAD_REQUEST");
+  return { userId: userId || undefined, employeeId: employeeId || undefined, displayName, cellphone: cellphone || undefined };
 }
 
 function parseProject(body: unknown): CreateProjectRequest {

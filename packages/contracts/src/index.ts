@@ -17,7 +17,29 @@ export type EmployeeDto = {
   userId: string;
   employeeId: string;
   displayName: string;
+  cellphone: string | null;
   roles: string[];
+};
+
+export type EmployeeCreatedResponse = {
+  employee: EmployeeDto;
+  accessCode: string;
+};
+
+export type EmployeeLoginRequest = {
+  employeeId: string;
+  accessCode: string;
+  deviceId: string;
+};
+
+export type EmployeeSession = {
+  token: string;
+  expiresAt: string;
+};
+
+export type EmployeeLoginResponse = {
+  employee: EmployeeDto;
+  session: EmployeeSession;
 };
 
 export type AppStatusRecord = {
@@ -47,6 +69,7 @@ export type CreateEmployeeRequest = {
   userId?: string;
   employeeId?: string;
   displayName: string;
+  cellphone?: string;
 };
 
 export type CreateProjectRequest = {
